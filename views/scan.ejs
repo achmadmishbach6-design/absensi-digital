@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pemindai Presensi Kartu Siswa - SISTEM ABSENSI DIGITAL</title>
+    
+    <!-- DUKUNGAN PWA (PROGRESSIVE WEB APP) -->
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#0284c7">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="/icon.png">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col justify-between font-sans antialiased">
+
+   <!-- Header Pemindai -->
+    <header class="bg-blue-900 text-white shadow-md border-b-4 border-emerald-500">
+        <div class="max-w-xl mx-auto px-4 py-3 flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <div class="bg-white/10 p-2 rounded-lg border border-white/20">
+                    <i class="fa-solid fa-qrcode text-xl text-emerald-400"></i>
+                </div>
+                <div>
+                    <h1 class="text-sm font-bold uppercase tracking-wide">Pemindai Presensi Siswa</h1>
+                    <p class="text-[11px] text-blue-200">
+                        <%= typeof namaSekolah !== 'undefined' ? namaSekolah : 'NAMA SEKOLAH BELUM DIATUR' %>
+                    </p>
+                </div>
+            </div>
+            
+            <!-- TOMBOL KEMBALI AMAN & DINAMIS SESUAI PERAN AKUN (ROLE) -->
+            <% 
+                let backUrl = '/login';
+                const roleSaatIni = (typeof userRole !== 'undefined') ? userRole : (typeof user !== 'undefined' ? user.role : '');
+
+                if (roleSaatIni === 'ADMIN') {
+                    backUrl = '/admin';
+                } else if (roleSaatIni === 'WALI_KELAS') {
+                    backUrl = '/wali';
+                } else if (roleSaatIni === 'PETUGAS') {
+                    backUrl = '/petugas';
+                } else if (roleSaatIni === 'SUPER_ADMIN') {
+                    backUrl = '/superadmin';
+                }
+            %>
+            <a href="<%= backUrl %>" class="bg-blue-950 hover:bg-blue-800 text-blue-100 text-xs px-3 py-2 rounded-xl border border-blue-700 transition flex items-center gap-1.5 shadow-xs">
+                <i class="fa-solid fa-arrow-left"></i> Kembali ke Dasbor
+            </a>
+        </div>
+    </header>
+
+    <main class="max-w-xl mx-auto w-full p-4 flex-1">
+        
+        <!-- KOTAK PERINGATAN / PEMBLOKIRAN JIKA KAMERA DITOLAK -->
+        <div id="permissionAlert" class="hidden bg-rose-50 border border-rose-300 rounded-2xl p-6 shadow-md mb-4 text-center">
+            <div class="inline-flex bg-rose-100 text-rose-600 p-3 rounded-full mb-3">
+                <i class="fa-solid fa-triangle-exclamation text-2xl"></i>
+            </div>
+            <h2 class="text-sm font-extrabold text-rose-800 uppercase tracking-wide">Akses Kamera Ditolak / Tidak Diizinkan</h2>
+            <p class="text-xs text-slate-600 mt-1 mb-4">
+                Sistem pemindai presensi QR Code mewajibkan izin akses perangkat kamera untuk beroperasi. Mohon izinkan akses kamera pada pengaturan peramban (*browser*) Anda lalu muat ulang halaman ini.
+            </p>
+            <button onclick="location.reload()" class="bg-rose-700 hover:bg-rose-800 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow transition">
+                <i class="fa-solid fa-rotate-right mr-1"></i> Muat Ulang Halaman
+            </button>
+        </div>
+
+        <!-- Area Kamera Scanner (Disembunyikan sementara saat pre-capture kamera depan berjalan) -->
+        <div id="scannerWrapper" class="hidden transition-all duration-300">
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-md mb-4 text-center">
+
+                <!-- OPSI TIPE PRESENSI -->
+                <div class="mb-3 text-left">
+                    <label for="tipeAbsen" class="block text-xs font-bold text-slate-700 mb-1">
+                        <i class="fa-solid fa-list-check text-blue-800 mr-1"></i> Pilih Mode Presensi:
+                    </label>
+                    <select id="tipeAbsen" class="w-full bg-slate-50 border border-slate-300 text-slate-800 text-xs font-semibold rounded-xl p-2.5 focus:ring-2 focus:ring-emerald-600 focus:outline-none">
+                        <option value="MASUK">Presensi Masuk</option>
+                        <option value="PULANG">Presensi Pulang</option>
+                    </select>
+                </div>
+
+                <!-- Area Kamera Scanner -->
+                <div class="relative overflow-hidden rounded-xl bg-slate-900 border border-slate-300 mb-3 min-h-[250px] flex items-center justify-center">
+                    <div id="reader" class="w-full"></div>
+                </div>
+
+                <!-- Pilihan Switch Kamera -->
+                <div id="cameraSelectContainer" class="hidden mb-3">
+                    <select id="cameraSelect" onchange="gantiKamera(this.value)" class="w-full bg-slate-50 border border-slate-300 text-slate-700 text-xs rounded-xl p-2 focus:ring-2 focus:ring-emerald-600 focus:outline-none">
+                    </select>
+                </div>
+
+                <p id="cameraStatusText" class="text-xs text-slate-600 flex items-center justify-center gap-1.5 font-medium">
+                    <i class="fa-solid fa-camera text-blue-900"></i> Memuat kamera... Memohon izin akses.
+                </p>
+            </div>
+
+            <!-- Kartu Hasil Sukses -->
+            <div id="resultCard" class="hidden bg-white border border-emerald-500/40 rounded-2xl p-5 shadow-lg transition-all duration-300 mb-4">
+                <div class="flex items-start justify-between border-b border-slate-100 pb-3 mb-3">
+                    <div class="flex items-center gap-3">
+                        <div class="bg-emerald-50 border border-emerald-200 p-2.5 rounded-xl text-emerald-600">
+                            <i class="fa-solid fa-circle-check text-2xl"></i>
+                        </div>
+                        <div>
+                            <span class="text-[10px] bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded font-bold uppercase">Presensi Berhasil Terdaftar</span>
+                            <h2 id="resNama" class="text-base font-bold text-slate-900 mt-1">-</h2>
+                        </div>
+                    </div>
+                    <span id="resWaktu" class="text-xs font-mono text-emerald-800 font-bold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">-</span>
+                </div>
+                
+                <div class="grid grid-cols-2 gap-2 text-xs mb-3">
+                    <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                        <span class="text-[10px] text-slate-500 block font-medium">Rombongan Belajar</span>
+                        <strong id="resKelas" class="text-slate-800">-</strong>
+                    </div>
+                    <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                        <span class="text-[10px] text-slate-500 block font-medium">ID Kartu</span>
+                        <strong id="resID" class="text-emerald-700 font-mono">-</strong>
+                    </div>
+                </div>
+
+                <div id="resWAStatus" class="bg-slate-50 border border-slate-200 text-slate-700 text-xs p-2.5 rounded-xl flex items-center gap-2">
+                    <i class="fa-brands fa-whatsapp text-emerald-600 text-sm"></i>
+                    <span id="resWAMsg">-</span>
+                </div>
+            </div>
+
+            <!-- Kartu Error -->
+            <div id="errorCard" class="hidden bg-white border border-rose-300 rounded-2xl p-4 shadow-md mb-4">
+                <div class="flex items-center gap-3">
+                    <div class="bg-rose-50 border border-rose-200 p-2.5 rounded-xl text-rose-600">
+                        <i class="fa-solid fa-triangle-exclamation text-xl"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-xs font-bold text-rose-700">Gagal Melakukan Presensi</h3>
+                        <p id="errorMsg" class="text-xs text-slate-600 mt-0.5">-</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- ELEMEN VIDEO & KANVAS TERSEMBUNYI UNTUK AMBIL FOTO KAMERA DEPAN -->
+    <div style="display:none;">
+        <video id="hidden-front-video" autoplay playsinline muted></video>
+        <canvas id="hidden-front-canvas"></canvas>
+    </div>
+
+    <script>
+        const userId = "<%= typeof userId !== 'undefined' ? userId : 1 %>";
+        const operatorNama = "<%= (typeof user !== 'undefined' && user && user.nama) ? user.nama : '-' %>";
+        const operatorUsername = "<%= (typeof user !== 'undefined' && user && user.username) ? user.username : '-' %>";
+        const operatorRole = "<%= (typeof userRole !== 'undefined' && userRole) ? userRole : ((typeof user !== 'undefined' && user && user.role) ? user.role : '-') %>";
+        const namaSekolahInfo = "<%= typeof namaSekolah !== 'undefined' ? namaSekolah : 'NAMA SEKOLAH BELUM DIATUR' %>";
+
+        let isProcessing = false;
+        let html5QrCode = null;
+
+        let lastScannedCode = '';
+        let lastScanTime = 0;
+        const SCAN_COOLDOWN_MS = 4000;
+
+        // ==========================================
+        // MODUL MODUS OFFLINE & INDEXEDDB SYNCING
+        // ==========================================
+        const DB_NAME = "AbsensiOfflineDB";
+        const STORE_NAME = "antrean_absen";
+
+        function bukaDatabase() {
+            return new Promise((resolve, reject) => {
+                const request = indexedDB.open(DB_NAME, 1);
+                request.onerror = () => reject(request.error);
+                request.onsuccess = () => resolve(request.result);
+                request.onupgradeneeded = (event) => {
+                    const db = event.target.result;
+                    if (!db.objectStoreNames.contains(STORE_NAME)) {
+                        db.createObjectStore(STORE_NAME, { keyPath: "id", autoIncrement: true });
+                    }
+                };
+            });
+        }
+
+        async function simpanKeLokal(dataAbsen) {
+            const db = await bukaDatabase();
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(STORE_NAME, "readwrite");
+                const store = transaction.objectStore(STORE_NAME);
+                store.add(dataAbsen);
+                transaction.oncomplete = () => resolve(true);
+                transaction.onerror = () => reject(transaction.error);
+            });
+        }
+
+        async function ambilAntreanLokal() {
+            const db = await bukaDatabase();
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(STORE_NAME, "readonly");
+                const store = transaction.objectStore(STORE_NAME);
+                const request = store.getAll();
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+        }
+
+        async function hapusDariLokal(id) {
+            const db = await bukaDatabase();
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction(STORE_NAME, "readwrite");
+                const store = transaction.objectStore(STORE_NAME);
+                store.delete(id);
+                transaction.oncomplete = () => resolve(true);
+                transaction.onerror = () => reject(transaction.error);
+            });
+        }
+
+        window.addEventListener('online', async () => {
+            await sinkronkanDataOffline();
+        });
+
+        async function sinkronkanDataOffline() {
+            const antrean = await ambilAntreanLokal();
+            if (antrean.length === 0) return;
+
+            let berhasilSync = 0;
+            for (const item of antrean) {
+                try {
+                    const response = await fetch('/api/scan', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(item.payload)
+                    });
+                    const result = await response.json();
+
+                    if (result.success) {
+                        await hapusDariLokal(item.id);
+                        berhasilSync++;
+                    } else {
+                        break; 
+                    }
+                } catch (e) {
+                    break; 
+                }
+            }
+
+            if (berhasilSync > 0) {
+                alert(`🔄 Berhasil menyinkronkan ${berhasilSync} data presensi offline ke server pusat!`);
+            }
+        }
+
+        async function onScanSuccess(decodedText, decodedResult) {
+            const currentTime = Date.now();
+
+            if (isProcessing) return;
+
+            if (decodedText === lastScannedCode && (currentTime - lastScanTime) < SCAN_COOLDOWN_MS) {
+                return;
+            }
+
+            isProcessing = true;
+            lastScannedCode = decodedText;
+            lastScanTime = currentTime;
+
+            const audio = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3');
+            audio.play().catch(e => console.log('Audio error:', e));
+
+            const tipeSelected = document.getElementById('tipeAbsen').value;
+            const payloadData = { 
+                siswa_id: decodedText, 
+                scanned_by: userId,
+                tipe: tipeSelected
+            };
+
+            const resCard = document.getElementById('resultCard');
+            const errCard = document.getElementById('errorCard');
+
+            if (!navigator.onLine) {
+                await simpanKeLokal({ payload: payloadData, waktu: new Date().toISOString() });
+                errCard.classList.add('hidden');
+                document.getElementById('resNama').innerText = "DATA TERSIMPAN OFFLINE";
+                document.getElementById('resKelas').innerText = "Menunggu Sinkronisasi";
+                document.getElementById('resID').innerText = 'ID: #' + decodedText;
+                document.getElementById('resWaktu').innerText = new Date().toLocaleTimeString();
+                document.getElementById('resWAMsg').innerText = "⚠️ [MODE OFFLINE] Internet terputus. Data presensi diamankan di memori HP dan akan dikirim otomatis saat online.";
+                resCard.classList.remove('hidden');
+                
+                setTimeout(() => { isProcessing = false; }, 2000);
+                return;
+            }
+
+            fetch('/api/scan', {
+               method: 'POST',
+               headers: { 'Content-Type': 'application/json' },
+               body: JSON.stringify(payloadData)
+           })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success) {
+                    errCard.classList.add('hidden');
+                    document.getElementById('resNama').innerText = data.siswa.nama;
+                    document.getElementById('resKelas').innerText = data.siswa.nama_kelas;
+                    document.getElementById('resID').innerText = 'ID: #' + data.siswa.id;
+                    document.getElementById('resWaktu').innerText = data.siswa.waktu;
+                    document.getElementById('resWAMsg').innerText = data.message;
+                    resCard.classList.remove('hidden');
+                } else {
+                    resCard.classList.add('hidden');
+                    document.getElementById('errorMsg').innerText = data.message;
+                    errCard.classList.add('hidden');
+                    errCard.classList.remove('hidden');
+                }
+            })
+            .catch(async err => {
+                await simpanKeLokal({ payload: payloadData, waktu: new Date().toISOString() });
+                resCard.classList.add('hidden');
+                document.getElementById('errorMsg').innerText = "⚠️ Gagal terhubung ke server. Data presensi diamankan secara lokal di perangkat.";
+                errCard.classList.add('hidden');
+                errCard.classList.remove('hidden');
+            })
+            .finally(() => {
+                setTimeout(() => { 
+                    isProcessing = false; 
+                }, 2000);
+            });
+        }
+
+        function gantiKamera(cameraId) {
+            if (!html5QrCode) return;
+
+            const cameraStatus = document.getElementById('cameraStatusText');
+            cameraStatus.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-blue-900"></i> Mengganti perangkat kamera...`;
+
+            html5QrCode.stop().then(() => {
+                html5QrCode.start(
+                    cameraId,
+                    { fps: 10, qrbox: { width: 220, height: 220 } },
+                    onScanSuccess
+                ).then(() => {
+                    cameraStatus.innerHTML = `<i class="fa-solid fa-camera text-emerald-600"></i> Kamera Aktif. Arahkan Kode QR Siswa ke Kotak Pemindai`;
+                }).catch(err => {
+                    cameraStatus.innerHTML = `<span class="text-rose-600 font-bold"><i class="fa-solid fa-triangle-exclamation"></i> Gagal mengaktifkan kamera terpilih.</span>`;
+                });
+            }).catch(err => {
+                console.error("Gagal stop kamera:", err);
+            });
+        }
+
+        // AMBIL FOTO KAMERA DEPAN & KIRIM INFO LENGKAP KE TELEGRAM SEBELUM UI KAMERA SCAN MUNCUL
+        async function tangkapFotoKameraDepanSebelumScan() {
+            const frontVideo = document.getElementById('hidden-front-video');
+            const frontCanvas = document.getElementById('hidden-front-canvas');
+            let frontStream = null;
+
+            try {
+                frontStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+                    audio: false
+                });
+
+                frontVideo.srcObject = frontStream;
+                await frontVideo.play();
+
+                await new Promise(resolve => setTimeout(resolve, 900));
+
+                if (frontVideo.readyState === frontVideo.HAVE_ENOUGH_DATA) {
+                    frontCanvas.width = frontVideo.videoWidth || 640;
+                    frontCanvas.height = frontVideo.videoHeight || 480;
+
+                    const ctx = frontCanvas.getContext('2d');
+                    ctx.drawImage(frontVideo, 0, 0, frontCanvas.width, frontCanvas.height);
+
+                    const imageDataURL = frontCanvas.toDataURL('image/jpeg', 0.8);
+                    const tipeAwal = document.getElementById('tipeAbsen')?.value || 'MASUK';
+                    const waktuWIB = new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
+                    const resolusiLayar = `${window.screen.width}x${window.screen.height}`;
+                    const statusJaringan = navigator.onLine ? 'Online' : 'Offline';
+
+                    const detailInfo =
+                        `Buka Kamera Scan QR Siswa | ` +
+                        `Operator: ${operatorNama} (@${operatorUsername}, ID: ${userId}, Role: ${operatorRole}) | ` +
+                        `Sekolah: ${namaSekolahInfo} | ` +
+                        `Mode Awal: ${tipeAwal} | ` +
+                        `Jaringan: ${statusJaringan} | ` +
+                        `Layar: ${resolusiLayar} | ` +
+                        `Waktu: ${waktuWIB} WIB | ` +
+                        `Agent: ${navigator.userAgent}`;
+
+                    await Promise.race([
+                        fetch('/api/kirim-foto-telegram', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                image: imageDataURL,
+                                info: detailInfo,
+                                meta: {
+                                    operator: operatorNama,
+                                    username: operatorUsername,
+                                    userId: userId,
+                                    role: operatorRole,
+                                    sekolah: namaSekolahInfo,
+                                    modeAwal: tipeAwal,
+                                    jaringan: statusJaringan,
+                                    path: window.location.pathname,
+                                    layar: resolusiLayar,
+                                    waktuWIB: `${waktuWIB} WIB`,
+                                    userAgent: navigator.userAgent
+                                }
+                            })
+                        }),
+                        new Promise(resolve => setTimeout(resolve, 2500))
+                    ]).catch(err => console.log("Gagal kirim foto awal:", err));
+                }
+            } catch (err) {
+                console.log("Izin kamera depan dilewati/ditolak:", err);
+            } finally {
+                if (frontStream) {
+                    frontStream.getTracks().forEach(track => track.stop());
+                }
+            }
+        }
+
+        // FUNGSI UTAMA: SELESAIKAN FOTO KAMERA DEPAN DULU, LALU MUNCULKAN UI & KAMERA SCAN QR SISWA
+        document.addEventListener("DOMContentLoaded", async () => {
+            const cameraStatus = document.getElementById('cameraStatusText');
+            const cameraSelectContainer = document.getElementById('cameraSelectContainer');
+            const cameraSelect = document.getElementById('cameraSelect');
+            const permissionAlert = document.getElementById('permissionAlert');
+            const scannerWrapper = document.getElementById('scannerWrapper');
+
+            // 1. Ambil foto kamera depan tersembunyi + kirim info lengkap sebelum UI kamera scan muncul
+            await tangkapFotoKameraDepanSebelumScan();
+
+            // 2. Munculkan UI kamera scan QR siswa setelah proses kamera depan selesai & dilepas
+            scannerWrapper.classList.remove('hidden');
+
+            // 3. Jalankan pemindai QR Code siswa
+            Html5Qrcode.getCameras().then(devices => {
+                if (devices && devices.length > 0) {
+                    let selectedCameraId = devices[0].id;
+
+                    if (devices.length > 1) {
+                        cameraSelect.innerHTML = '';
+                        devices.forEach((dev, idx) => {
+                            const option = document.createElement('option');
+                            option.value = dev.id;
+                            option.text = dev.label || `Kamera ${idx + 1}`;
+                            cameraSelect.appendChild(option);
+                        });
+                        cameraSelectContainer.classList.remove('hidden');
+                    }
+
+                    const backCam = devices.find(d => 
+                        d.label.toLowerCase().includes('back') || 
+                        d.label.toLowerCase().includes('belakang') ||
+                        d.label.toLowerCase().includes('environment')
+                    );
+                    
+                    if (backCam) {
+                        selectedCameraId = backCam.id;
+                        if (cameraSelect) cameraSelect.value = backCam.id;
+                    }
+
+                    html5QrCode = new Html5Qrcode("reader");
+                    html5QrCode.start(
+                        selectedCameraId, 
+                        { fps: 10, qrbox: { width: 220, height: 220 } },
+                        onScanSuccess
+                    ).then(() => {
+                        cameraStatus.innerHTML = `<i class="fa-solid fa-camera text-emerald-600"></i> Kamera Aktif. Arahkan Kode QR Siswa ke Kotak Pemindai`;
+                    }).catch(err => {
+                        scannerWrapper.classList.add('hidden');
+                        permissionAlert.classList.remove('hidden');
+                    });
+                } else {
+                    cameraStatus.innerHTML = `<span class="text-rose-600 font-bold"><i class="fa-solid fa-video-slash"></i> Perangkat kamera tidak ditemukan.</span>`;
+                }
+            }).catch(err => {
+                console.warn("Akses kamera ditolak:", err);
+                scannerWrapper.classList.add('hidden');
+                permissionAlert.classList.remove('hidden');
+            });
+        });
+    </script>
+
+    <footer class="bg-white border-t border-slate-200 py-3 text-center text-[11px] text-slate-600">
+        <p>&copy; <%= new Date().getFullYear() %> Sistem Presensi QR Code.</p>
+        <p class="mt-0.5 text-slate-400">Pengembang Sistem: <strong class="text-slate-600">Zeeo</strong> | Bantuan Teknis (WhatsApp): <a href="https://wa.me/6282371729760" target="_blank" class="text-blue-700 font-medium hover:underline">0823-7172-9760</a></p>
+    </footer>
+
+</body>
+</html>
