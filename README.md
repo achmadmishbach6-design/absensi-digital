@@ -1,2 +1,1 @@
-# absesnsi-digital
-system persensi digital
+# absensi-siswa-qr
